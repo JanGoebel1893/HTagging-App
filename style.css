@@ -282,7 +282,6 @@ tfoot td { font-weight: 700; border-bottom: 0; border-top: 1px solid var(--borde
 
 .field-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 14px; }
 .field-grid .wide { grid-column: span 2; }
-.field-grid .score-field { grid-column: span 2; }
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .field > span { color: var(--muted); font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
 .field > span small { text-transform: none; letter-spacing: 0; font-weight: 500; }
@@ -307,6 +306,30 @@ input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-o
 .score-inputs { display: flex; align-items: center; gap: 8px; }
 .score-inputs input { text-align: center; font-size: 1.25rem; font-weight: 700; padding: 0.45rem; }
 .score-inputs b { color: var(--muted); font-size: 1.2rem; }
+
+.meta-card { grid-column: 1 / -1; order: 10; }
+
+/* -------------------------------------------------------------- Scoreboard */
+.score-card { display: flex; flex-direction: column; justify-content: center; gap: 10px; }
+.scoreboard { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; }
+.team { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; }
+.team-name {
+  color: var(--muted); font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
+  max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.team.own .team-name { color: var(--accent); }
+.team-ctrl { display: flex; align-items: center; gap: 10px; }
+.score-num {
+  font-size: 3.2rem; font-weight: 800; line-height: 1; min-width: 1.6ch; text-align: center;
+  font-variant-numeric: tabular-nums; letter-spacing: -0.03em;
+}
+.team.own .score-num { color: #e0f4ff; text-shadow: 0 0 24px rgba(56, 189, 248, 0.35); }
+.score-sep { font-size: 2.4rem; font-weight: 800; color: var(--muted); padding-top: 22px; }
+.btn.score-btn { width: 44px; height: 44px; padding: 0; border-radius: 50%; font-size: 1.5rem; font-weight: 700; line-height: 1; }
+.team.own .score-btn.plus { width: 56px; height: 56px; font-size: 1.9rem; background: var(--grad); color: #06101f; border-color: transparent; box-shadow: 0 8px 22px -10px rgba(56, 189, 248, 0.9); }
+.team.opp .score-btn.plus { background: var(--goal-soft); border-color: rgba(244, 63, 94, 0.35); color: #fecdd3; }
+.score-sub { margin: 0; text-align: center; color: var(--muted); font-size: 0.82rem; }
+.score-sub b { color: var(--text); font-variant-numeric: tabular-nums; }
 
 .live-card { display: flex; align-items: center; gap: 16px; }
 .ring-wrap { width: 112px; flex: none; }
@@ -503,7 +526,7 @@ button.goal-cell:hover { background: rgba(56, 189, 248, 0.1); }
 /* ------------------------------------------------------------- Responsive */
 @media (max-width: 1100px) {
   .game-top { grid-template-columns: minmax(240px, 1fr) minmax(260px, 1fr); }
-  .meta-card { grid-column: 1 / -1; grid-row: 2; }
+  .score-card { grid-column: 1 / -1; order: -1; }
   .stats-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .stats-kpis .ring-kpi { grid-row: span 2; }
 }
@@ -541,7 +564,8 @@ button.goal-cell:hover { background: rgba(56, 189, 248, 0.1); }
   h1 { font-size: 1.2rem; }
   .hide-sm { display: none; }
   .game-top { grid-template-columns: 1fr; }
-  .meta-card { grid-row: auto; }
+  .score-num { font-size: 2.6rem; }
+  .team-ctrl { gap: 6px; }
   .timer-display { font-size: 3rem; }
   .card { padding: 14px; }
   .seg { font-size: 0.82rem; padding: 0.7rem 0.2rem; }

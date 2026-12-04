@@ -3,7 +3,8 @@
 Web-App zum Erfassen und Auswerten von Würfen auf den Torhüter.
 
 ## Funktionen
-- **Spiele anlegen** mit Gegner, Datum und Halbzeitlänge; Halbzeit- und Endstand eintragen
+- **Spiele anlegen** mit Gegner, Datum und Halbzeitlänge
+- **Live-Spielstand**: eigene Tore per Klick (+/−); getaggte Gegentore zählen automatisch, weitere Gegentore (z. B. wenn der andere Torhüter im Tor stand) per Klick. Halbzeit- und Endstand werden automatisch berechnet
 - **Spielzeit** manuell starten/stoppen (Tippen auf die Zeit = Zeit korrigieren), Halbzeit wird automatisch zugeordnet
 - **Wurfposition** auf dem Spielfeld (6-m-Raum, 9-m-Linie, 7-m-Marke) antippen – die Wurfart wird automatisch vorgeschlagen
 - **Wurfart**: Rückraum, Außen, Kreis, 7-Meter

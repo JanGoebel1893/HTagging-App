@@ -32,12 +32,52 @@ function load() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && Array.isArray(parsed.games)) return parsed;
+      if (parsed && Array.isArray(parsed.games)) {
+        parsed.games.forEach(migrateGame);
+        return parsed;
+      }
     }
   } catch (e) {
     console.warn('Daten konnten nicht geladen werden', e);
   }
   return { version: 1, games: [] };
+}
+
+/* Spielstand wird aus Ereignissen berechnet:
+   - eigene Tore: g.ownGoals (per Klick)
+   - Gegentore: getaggte Würfe mit Ergebnis „Tor“ + g.oppExtra (Gegentore ohne Tagging,
+     z. B. wenn der andere Torhüter im Tor stand).
+   Ältere Spiele mit manuell eingetippten Ständen werden einmalig umgewandelt. */
+function migrateGame(g) {
+  g.shots = g.shots || [];
+  g.timer = g.timer || { elapsed: 0, startedAt: null };
+  if (Array.isArray(g.ownGoals) && Array.isArray(g.oppExtra)) return g;
+  const n = (v) => (v === '' || v == null || isNaN(v) ? null : Math.max(0, parseInt(v, 10)));
+  const ht = g.halftime || {}, ft = g.final || {};
+  const h2Start = (g.halfLength || 30) * 60000;
+  const mk = (count, half) => Array.from({ length: Math.max(0, count) }, () => ({ id: uid(), t: half === 1 ? 0 : h2Start, half }));
+  const tagged = (h) => g.shots.filter((x) => x.result === 'goal' && (!h || x.half === h)).length;
+
+  const htOwn = n(ht.own), ftOwn = n(ft.own), htOpp = n(ht.opp), ftOpp = n(ft.opp);
+  const own1 = htOwn ?? 0;
+  const own2 = ftOwn != null ? Math.max(0, ftOwn - own1) : 0;
+  g.ownGoals = [...mk(own1, 1), ...mk(own2, 2)];
+
+  const opp1 = htOpp != null ? Math.max(0, htOpp - tagged(1)) : 0;
+  const opp2 = ftOpp != null ? Math.max(0, ftOpp - (htOpp ?? 0) - tagged(2)) : 0;
+  g.oppExtra = [...mk(opp1, 1), ...mk(opp2, 2)];
+  delete g.halftime;
+  delete g.final;
+  return g;
+}
+
+// Spielstand (half = 1 -> Halbzeitstand, sonst Gesamt)
+function gameScore(g, half) {
+  const inHalf = (e) => !half || e.half <= half;
+  return {
+    own: g.ownGoals.filter(inHalf).length,
+    opp: g.shots.filter((x) => x.result === 'goal' && inHalf(x)).length + g.oppExtra.filter(inHalf).length,
+  };
 }
 
 function save() {
@@ -143,7 +183,6 @@ function halfOf(game, ms) {
 }
 
 function scoreStr(sc) {
-  if (!sc || sc.own === '' || sc.opp === '' || sc.own == null || sc.opp == null) return '–';
   return `${sc.own} : ${sc.opp}`;
 }
 
@@ -254,8 +293,8 @@ function viewHome() {
       <tr>
         <td data-label="Datum">${fmtDate(g.date)}</td>
         <td data-label="Gegner" class="strong">${esc(g.opponent) || '<span class="muted">Unbenannt</span>'}</td>
-        <td class="num" data-label="Halbzeit">${scoreStr(g.halftime)}</td>
-        <td class="num" data-label="Endstand">${scoreStr(g.final)}</td>
+        <td class="num" data-label="Halbzeit">${scoreStr(gameScore(g, 1))}</td>
+        <td class="num" data-label="Endstand">${scoreStr(gameScore(g))}</td>
         <td class="num" data-label="Würfe">${s.n}</td>
         <td class="num" data-label="Paraden">${s.saves}</td>
         <td class="num" data-label="Quote"><span class="rate-pill big" style="--c:${rateColor(s.rate)}">${pct(s.rate)}</span></td>
@@ -355,6 +394,7 @@ function viewGame(g) {
   const el = gameElapsed(g);
   const p = ui.pending;
   const ready = p.zone && p.cell != null;
+  const score = gameScore(g);
 
   return `
     <header class="topbar">
@@ -399,23 +439,33 @@ function viewGame(g) {
             <span>HZ-Länge (Min.)</span>
             <input type="number" min="5" max="45" data-field="halfLength" value="${g.halfLength || 30}" />
           </label>
-          <div class="field score-field">
-            <span>Halbzeit <small>(Wir : Gegner)</small></span>
-            <div class="score-inputs">
-              <input type="number" min="0" inputmode="numeric" data-field="halftime.own" value="${g.halftime.own ?? ''}" placeholder="0" />
-              <b>:</b>
-              <input type="number" min="0" inputmode="numeric" data-field="halftime.opp" value="${g.halftime.opp ?? ''}" placeholder="0" />
+        </div>
+      </section>
+
+      <section class="card score-card">
+        <div class="scoreboard">
+          <div class="team own">
+            <span class="team-name">Wir</span>
+            <div class="team-ctrl">
+              <button class="btn score-btn minus" data-action="score" data-team="own" data-delta="-1" title="Eigenes Tor entfernen" ${score.own ? '' : 'disabled'}>−</button>
+              <span class="score-num">${score.own}</span>
+              <button class="btn score-btn plus" data-action="score" data-team="own" data-delta="1" title="Eigenes Tor hinzufügen">+</button>
             </div>
           </div>
-          <div class="field score-field">
-            <span>Endergebnis <small>(Wir : Gegner)</small></span>
-            <div class="score-inputs">
-              <input type="number" min="0" inputmode="numeric" data-field="final.own" value="${g.final.own ?? ''}" placeholder="0" />
-              <b>:</b>
-              <input type="number" min="0" inputmode="numeric" data-field="final.opp" value="${g.final.opp ?? ''}" placeholder="0" />
+          <span class="score-sep">:</span>
+          <div class="team opp">
+            <span class="team-name">${esc(g.opponent) || 'Gegner'}</span>
+            <div class="team-ctrl">
+              <button class="btn score-btn minus" data-action="score" data-team="opp" data-delta="-1" title="Gegentor ohne Tagging entfernen" ${g.oppExtra.length ? '' : 'disabled'}>−</button>
+              <span class="score-num">${score.opp}</span>
+              <button class="btn score-btn plus" data-action="score" data-team="opp" data-delta="1" title="Gegentor ohne Tagging hinzufügen (z. B. anderer Torhüter)">+</button>
             </div>
           </div>
         </div>
+        <p class="score-sub">
+          Halbzeit <b>${scoreStr(gameScore(g, 1))}</b>
+          · Gegentore: ${s.goals} getaggt${g.oppExtra.length ? ` + ${g.oppExtra.length} ohne Tagging` : ''}
+        </p>
       </section>
 
       <section class="card live-card">
@@ -601,7 +651,7 @@ function viewStats(g) {
 
   const title = g ? `vs. ${esc(g.opponent) || 'Gegner'}` : 'Gesamtstatistik';
   const sub = g
-    ? `${fmtDate(g.date)} · Halbzeit ${scoreStr(g.halftime)} · Endstand ${scoreStr(g.final)}`
+    ? `${fmtDate(g.date)} · Halbzeit ${scoreStr(gameScore(g, 1))} · Endstand ${scoreStr(gameScore(g))}`
     : `${games.length} Spiel${games.length === 1 ? '' : 'e'}`;
 
   // Wurfpositionen
@@ -643,8 +693,8 @@ function viewStats(g) {
       ${kpi('Würfe', s.n)}
       ${kpi('Gehalten', s.saves, 'save')}
       ${kpi('Gegentore', s.goals, 'goal')}
-      ${g ? kpi('Halbzeit', scoreStr(g.halftime)) : kpi('Spiele', games.length)}
-      ${g ? kpi('Endstand', scoreStr(g.final)) : kpi('Ø Würfe / Spiel', games.length ? (s.n / games.length).toFixed(1).replace('.', ',') : '–')}
+      ${g ? kpi('Halbzeit', scoreStr(gameScore(g, 1))) : kpi('Spiele', games.length)}
+      ${g ? kpi('Endstand', scoreStr(gameScore(g))) : kpi('Ø Würfe / Spiel', games.length ? (s.n / games.length).toFixed(1).replace('.', ',') : '–')}
     </section>
 
     <section class="card">
@@ -796,8 +846,8 @@ function newGameModal() {
       opponent: String(fd.get('opponent') || '').trim(),
       date: fd.get('date') || todayISO(),
       halfLength: parseInt(fd.get('halfLength'), 10) || 30,
-      halftime: { own: '', opp: '' },
-      final: { own: '', opp: '' },
+      ownGoals: [],
+      oppExtra: [],
       timer: { elapsed: 0, startedAt: null },
       shots: [],
       createdAt: Date.now(),
@@ -942,6 +992,22 @@ document.addEventListener('click', (e) => {
       break;
     }
 
+    case 'score': {
+      if (!g) return;
+      const list = el.dataset.team === 'own' ? g.ownGoals : g.oppExtra;
+      if (el.dataset.delta === '1') {
+        const t = gameElapsed(g);
+        list.push({ id: uid(), t, half: halfOf(g, t) });
+        toast(el.dataset.team === 'own' ? 'Tor für uns!' : 'Gegentor (ohne Tagging) hinzugefügt', el.dataset.team === 'own' ? 'save' : 'goal');
+        if (navigator.vibrate) navigator.vibrate(30);
+      } else if (list.length) {
+        list.pop();
+      }
+      save();
+      render();
+      break;
+    }
+
     case 'undo':
       if (!g || !g.shots.length) return;
       g.shots.pop();
@@ -1031,7 +1097,7 @@ function exportCSV() {
   const lines = [head.map(q).join(';')];
   for (const g of data.games) {
     const s = calc(g.shots);
-    const row = [fmtDate(g.date), g.opponent, scoreStr(g.halftime), scoreStr(g.final), s.n, s.saves, s.goals,
+    const row = [fmtDate(g.date), g.opponent, scoreStr(gameScore(g, 1)), scoreStr(gameScore(g)), s.n, s.saves, s.goals,
       s.rate == null ? '' : Math.round(s.rate * 100)];
     for (const z of ZONES) {
       const zs = calc(g.shots.filter((x) => x.zone === z.id));
@@ -1059,10 +1125,7 @@ $('#import-file').addEventListener('change', async (e) => {
     let added = 0;
     for (const g of incoming) {
       if (existing.has(g.id)) continue;
-      g.timer = g.timer || { elapsed: 0, startedAt: null };
-      g.halftime = g.halftime || { own: '', opp: '' };
-      g.final = g.final || { own: '', opp: '' };
-      data.games.push(g);
+      data.games.push(migrateGame(g));
       added++;
     }
     save();

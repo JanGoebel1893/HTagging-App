@@ -1,0 +1,14 @@
+{
+  "name": "Keeper Tagging – Handball",
+  "short_name": "Keeper Tagging",
+  "description": "Tagging-App für Handball-Torhüter",
+  "lang": "de",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0b1020",
+  "theme_color": "#0b1020",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

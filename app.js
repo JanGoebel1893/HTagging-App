@@ -34,13 +34,14 @@ function load() {
       const parsed = JSON.parse(raw);
       if (parsed && Array.isArray(parsed.games)) {
         parsed.games.forEach(migrateGame);
+        parsed.scouting = Array.isArray(parsed.scouting) ? parsed.scouting : [];
         return parsed;
       }
     }
   } catch (e) {
     console.warn('Daten konnten nicht geladen werden', e);
   }
-  return { version: 1, games: [] };
+  return { version: 1, games: [], scouting: [] };
 }
 
 /* Spielstand wird aus Ereignissen berechnet:
@@ -92,11 +93,15 @@ let data = load();
 const ui = {
   pending: emptyPending(),
   statsFilter: 'ALL',
+  scoutPlayer: 'ALL',
+  scoutZone: 'ALL',
+  scoutTeam: null,
+  rosterEdit: false,
   ticker: null,
 };
 
 function emptyPending() {
-  return { x: null, y: null, zone: null, cell: null };
+  return { x: null, y: null, zone: null, cell: null, player: null, variant: null };
 }
 
 /* ---------------------------------------------------------------- Helpers */
@@ -226,6 +231,8 @@ const ICONS = {
   check: '<path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>',
   ball: '<circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4.5 9.5c4 1 11 1 15 0M4.5 14.5c4-1 11-1 15 0M12 4c-2.5 4-2.5 12 0 16" fill="none" stroke="currentColor" stroke-width="1.6"/>',
   print: '<path d="M7 9V4h10v5M7 17H5v-6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v6h-2M7 14h10v6H7z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
+  eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/>',
+  target: '<circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/>',
   clock: '<circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
 };
 
@@ -248,6 +255,7 @@ function go(hash) {
 
 window.addEventListener('hashchange', () => {
   ui.pending = emptyPending();
+  ui.rosterEdit = false;
   render();
   window.scrollTo({ top: 0 });
 });
@@ -271,6 +279,18 @@ function render() {
       if (!g) return go('#/');
       app.innerHTML = viewStats(g);
     }
+  } else if (r.view === 'scout') {
+    if (!r.id) {
+      app.innerHTML = viewScoutList();
+    } else {
+      const t = getTeam(r.id);
+      if (!t) return go('#/scout');
+      app.innerHTML = viewScout(t);
+    }
+  } else if (r.view === 'scoutstats') {
+    const t = getTeam(r.id);
+    if (!t) return go('#/scout');
+    app.innerHTML = viewScoutStats(t);
   } else {
     app.innerHTML = viewHome();
   }
@@ -346,21 +366,12 @@ function viewHome() {
     </div>`;
 
   return `
-    <header class="topbar">
-      <div class="brand">
-        <img src="icon.svg" alt="" class="brand-logo" />
-        <div>
-          <h1>Keeper Tagging</h1>
-          <p class="sub">Handball · Torhüter-Analyse</p>
-        </div>
-      </div>
-      <div class="topbar-actions">
+    ${brandHeader(`
         <button class="btn ghost" data-action="import" title="Backup importieren">${icon('upload')}<span class="hide-sm">Import</span></button>
         <button class="btn ghost" data-action="export-json" title="Backup exportieren">${icon('download')}<span class="hide-sm">Backup</span></button>
         <button class="btn ghost" data-action="export-csv" title="Tabelle als CSV exportieren">${icon('table')}<span class="hide-sm">CSV</span></button>
-        <button class="btn primary" data-action="new-game">${icon('plus')}<span>Neues Spiel</span></button>
-      </div>
-    </header>
+        <button class="btn primary" data-action="new-game">${icon('plus')}<span>Neues Spiel</span></button>`)}
+    ${mainTabs('games')}
 
     <section class="kpi-row">
       ${kpi('Spiele', data.games.length)}
@@ -379,6 +390,20 @@ function viewHome() {
     </section>
     <p class="footnote">Alle Daten werden lokal auf diesem Gerät gespeichert. Nutze „Backup“, um sie zu sichern oder auf ein anderes Gerät zu übertragen.</p>
   `;
+}
+
+function brandHeader(actions) {
+  return `
+    <header class="topbar">
+      <div class="brand">
+        <img src="icon.svg" alt="" class="brand-logo" />
+        <div>
+          <h1>Keeper Tagging</h1>
+          <p class="sub">Handball · Torhüter-Analyse</p>
+        </div>
+      </div>
+      <div class="topbar-actions">${actions}</div>
+    </header>`;
 }
 
 function kpi(label, value, kind = '', rate = null) {
@@ -568,7 +593,7 @@ function courtSVG(shots, pending, interactive) {
   const y9 = Math.sqrt(r9 * r9 - lp * lp); // Schnittpunkt 9-m-Linie mit Seitenlinie
 
   const markers = shots.filter((s) => s.x != null).map((s) =>
-    `<circle class="mk ${s.result}" cx="${s.x * S}" cy="${s.y * S}" r="6"/>`).join('');
+    `<circle class="mk ${s.result || (s.zone === '7M' ? 'seven' : 'neutral')}" cx="${s.x * S}" cy="${s.y * S}" r="6"/>`).join('');
 
   let pend = '';
   if (pending && pending.x != null) {
@@ -610,25 +635,36 @@ function courtSVG(shots, pending, interactive) {
 /* ------------------------------------------------------------------- Goal */
 
 function goalView(shots, opts = {}) {
-  const { pendingCell = null, clickable = false, heat = false } = opts;
+  const { pendingCell = null, clickable = false, heat = false, dist = false, scout = false, seven = false } = opts;
+  const maxN = Math.max(1, ...CELLS.map((_, i) => shots.filter((s) => s.cell === i).length));
   const cells = CELLS.map((name, i) => {
     const cs = shots.filter((s) => s.cell === i);
     const st = calc(cs);
     let inner;
-    if (heat) {
+    if (dist) {
+      const share = shots.length ? st.n / shots.length : 0;
+      inner = `
+        <span class="cell-rate">${st.n ? Math.round(share * 100) + '%' : '–'}</span>
+        <span class="cell-count">${st.n ? `${st.n} Wurf${st.n === 1 ? '' : 'e'}` : 'keine Würfe'}</span>`;
+    } else if (heat) {
       inner = `
         <span class="cell-rate">${pct(st.rate)}</span>
         <span class="cell-count">${st.n ? `${st.saves}/${st.n} gehalten` : 'keine Würfe'}</span>`;
     } else {
-      const dots = cs.slice(-12).map((s) => `<i class="dot ${s.result}"></i>`).join('');
+      const dots = cs.slice(-12).map((s) => `<i class="dot ${scout ? (s.zone === '7M' ? 'seven' : 'neutral') : s.result}"></i>`).join('');
+      const mini = scout ? `<b>${st.n}</b>` : `<b class="s">${st.saves}</b>/<b class="g">${st.goals}</b>`;
       inner = `
         <span class="cell-dots">${dots}</span>
-        ${st.n ? `<span class="cell-mini"><b class="s">${st.saves}</b>/<b class="g">${st.goals}</b></span>` : ''}`;
+        ${st.n ? `<span class="cell-mini">${mini}</span>` : ''}`;
     }
-    const style = heat ? ` style="--heat:${rateColor(st.rate, st.n ? 0.55 : 0.12)}"` : '';
+    let style = heat ? ` style="--heat:${rateColor(st.rate, st.n ? 0.55 : 0.12)}"` : '';
+    if (dist) {
+      const a = st.n ? 0.15 + 0.7 * (st.n / maxN) : 0;
+      style = ` style="--heat:${seven ? `rgba(251,146,60,${a})` : `rgba(56,189,248,${a})`}"`;
+    }
     const tag = clickable ? 'button' : 'div';
     const act = clickable ? ` data-action="set-cell" data-cell="${i}"` : '';
-    return `<${tag} class="goal-cell ${pendingCell === i ? 'selected' : ''} ${heat ? 'heat' : ''}"${act}${style} title="${name}" aria-label="${name}">${inner}</${tag}>`;
+    return `<${tag} class="goal-cell ${pendingCell === i ? 'selected' : ''} ${heat || dist ? 'heat' : ''}"${act}${style} title="${name}" aria-label="${name}">${inner}</${tag}>`;
   }).join('');
 
   return `
@@ -778,6 +814,497 @@ function zoneHeightMatrix(shots) {
   return `<table class="stat-table matrix">${head}${body}</table>`;
 }
 
+/* ========================================================================
+   Gegner-Scouting: Wurfbilder der nächsten Gegner erstellen
+   ======================================================================== */
+
+const SCOUT_ZONES = [
+  { id: 'RR', label: 'Rückraum' },
+  { id: 'AU', label: 'Außen' },
+  { id: 'KR', label: 'Kreis' },
+  { id: 'GS', label: 'Gegenstoß' },
+  { id: '7M', label: '7-Meter' },
+];
+ZONE_LABEL.GS = 'Gegenstoß';
+const VARIANTS = ['Sprungwurf', 'Schlagwurf', 'Hüftwurf', 'Heber', 'Dreher', 'Aufsetzer'];
+
+function getTeam(id) {
+  return data.scouting.find((t) => t.id === id);
+}
+
+function currentTeam() {
+  const r = route();
+  return r.view === 'scout' || r.view === 'scoutstats' ? getTeam(r.id) : null;
+}
+
+function sortedPlayers(t) {
+  return [...t.players].sort((a, b) => (parseInt(a.number, 10) || 999) - (parseInt(b.number, 10) || 999) || a.name.localeCompare(b.name));
+}
+
+function playerLabel(p) {
+  if (!p) return 'Unbekannt';
+  return `${p.number !== '' && p.number != null ? `#${esc(p.number)} ` : ''}${esc(p.name)}`.trim() || 'Spieler';
+}
+
+function mainTabs(active) {
+  return `
+    <nav class="main-tabs" aria-label="Bereiche">
+      <a href="#/" class="${active === 'games' ? 'active' : ''}">${icon('table')} Eigene Spiele</a>
+      <a href="#/scout" class="${active === 'scout' ? 'active' : ''}">${icon('eye')} Gegner-Scouting</a>
+    </nav>`;
+}
+
+// Häufigster Torbereich
+function favCell(shots) {
+  if (!shots.length) return '–';
+  const counts = CELLS.map((_, i) => shots.filter((s) => s.cell === i).length);
+  const max = Math.max(...counts);
+  const idx = counts.map((c, i) => (c === max ? i : -1)).filter((i) => i >= 0);
+  return `${idx.map((i) => CELLS[i]).join(' / ')} <small class="muted">${Math.round((max / shots.length) * 100)}%</small>`;
+}
+
+/* ---------------------------------------------------------- Team-Übersicht */
+
+function viewScoutList() {
+  const teams = [...data.scouting].sort((a, b) => b.createdAt - a.createdAt);
+  const cards = teams.map((t) => {
+    const n7 = t.shots.filter((s) => s.zone === '7M').length;
+    return `
+      <article class="team-card">
+        <div class="team-card-main">
+          <div class="team-avatar">${esc((t.name || '?').trim().charAt(0).toUpperCase())}</div>
+          <div>
+            <h3>${esc(t.name) || 'Unbenannt'}</h3>
+            <p class="muted">${t.players.length} Spieler · ${t.shots.length - n7}&nbsp;Feldwürfe · ${n7}&nbsp;×&nbsp;7m</p>
+          </div>
+        </div>
+        <div class="team-card-actions">
+          <a class="btn primary sm" href="#/scout/${t.id}">${icon('edit')} Erfassen</a>
+          <a class="btn ghost sm" href="#/scoutstats/${t.id}">${icon('target')} Wurfbilder</a>
+          <button class="btn icon-btn ghost sm danger" data-action="delete-team" data-id="${t.id}" title="Team löschen">${icon('trash')}</button>
+        </div>
+      </article>`;
+  }).join('');
+
+  return `
+    ${brandHeader(`<button class="btn primary" data-action="new-team">${icon('plus')}<span>Neues Team</span></button>`)}
+    ${mainTabs('scout')}
+    <section class="card">
+      <div class="card-head">
+        <h2>Gegner-Teams</h2>
+        <span class="hint">Wurfbilder für die Spielvorbereitung</span>
+      </div>
+      ${teams.length ? `<div class="team-grid">${cards}</div>` : `
+        <div class="empty">
+          <div class="empty-icon">${icon('eye')}</div>
+          <h3>Noch keine Gegner gescoutet</h3>
+          <p>Lege ein Gegner-Team mit Kader an und erfasse die Würfe z. B. beim Videostudium.</p>
+          <button class="btn primary" data-action="new-team">${icon('plus')} Neues Team</button>
+        </div>`}
+    </section>`;
+}
+
+/* ---------------------------------------------------------------- Erfassen */
+
+function viewScout(t) {
+  const p = ui.pending;
+  const players = sortedPlayers(t);
+  const sel = players.find((x) => x.id === p.player);
+  const ready = sel && p.zone && p.cell != null;
+  const shown = sel ? t.shots.filter((s) => s.playerId === sel.id) : [];
+  const shownField = shown.filter((s) => s.zone !== '7M');
+  const goalShots = p.zone === '7M' ? shown.filter((s) => s.zone === '7M') : shownField;
+
+  const chips = players.map((pl) => {
+    const n = t.shots.filter((s) => s.playerId === pl.id).length;
+    return `<button class="player-chip ${p.player === pl.id ? 'active' : ''} ${ui.rosterEdit ? 'editing' : ''}"
+      data-action="${ui.rosterEdit ? 'edit-player' : 'pick-player'}" data-id="${pl.id}">
+      <span class="pc-num">${esc(pl.number) || '–'}</span>
+      <span class="pc-name">${esc(pl.name) || 'Spieler'}</span>
+      ${ui.rosterEdit ? icon('edit', 'pc-ic') : (n ? `<span class="pc-count">${n}</span>` : '')}
+    </button>`;
+  }).join('');
+
+  return `
+    <header class="topbar">
+      <div class="brand">
+        <a class="btn icon-btn ghost" href="#/scout" title="Zur Team-Übersicht">${icon('back')}</a>
+        <div>
+          <h1 id="team-title">${esc(t.name) || 'Gegner'}</h1>
+          <p class="sub">Scouting · Würfe erfassen</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <a class="btn ghost" href="#/scoutstats/${t.id}">${icon('target')}<span>Wurfbilder</span></a>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="card-head">
+        <h2><span class="step ${sel ? 'done' : ''}">1</span> Schütze</h2>
+        <div class="card-head-actions">
+          <label class="team-name-field"><span class="muted">Team</span>
+            <input type="text" data-tfield="name" value="${esc(t.name)}" placeholder="Teamname" />
+          </label>
+          ${players.length ? `<button class="btn ghost sm ${ui.rosterEdit ? 'on' : ''}" data-action="toggle-roster-edit">${icon('edit')} ${ui.rosterEdit ? 'Fertig' : 'Kader bearbeiten'}</button>` : ''}
+          <button class="btn sm" data-action="add-player">${icon('plus')} Spieler</button>
+        </div>
+      </div>
+      ${players.length
+        ? `<div class="player-chips">${chips}</div>${ui.rosterEdit ? '<p class="hint" style="margin:10px 0 0">Tippe auf einen Spieler, um ihn zu bearbeiten oder zu löschen.</p>' : ''}`
+        : '<p class="muted">Lege zuerst den Kader an: <button class="link" data-action="add-player">Spieler hinzufügen</button></p>'}
+    </section>
+
+    <div class="tag-grid">
+      <section class="card court-card">
+        <div class="card-head">
+          <h2><span class="step ${p.x != null || p.zone === '7M' ? 'done' : ''}">2</span> Wurfposition</h2>
+          <span class="hint">${sel ? `Bisherige Würfe von ${playerLabel(sel)}` : 'Tippe auf die Position des Schützen'}</span>
+        </div>
+        ${courtSVG(shownField, p, true)}
+        <div class="card-head tight"><h3><span class="step ${p.zone ? 'done' : ''}">3</span> Wurfart</h3></div>
+        <div class="segmented five" role="group" aria-label="Wurfart">
+          ${SCOUT_ZONES.map((z) => `<button class="seg ${p.zone === z.id ? 'active' : ''}" data-action="set-zone" data-zone="${z.id}">${z.label}</button>`).join('')}
+        </div>
+        <div class="card-head tight"><h3>Wurfvariante <small class="muted">(optional)</small></h3></div>
+        <div class="chips">
+          ${VARIANTS.map((v) => `<button class="chip ${p.variant === v ? 'active' : ''}" data-action="set-variant" data-variant="${v}">${v}</button>`).join('')}
+        </div>
+      </section>
+
+      <section class="card goal-card">
+        <div class="card-head">
+          <h2><span class="step ${p.cell != null ? 'done' : ''}">4</span> Torbereich</h2>
+          <span class="hint">Sicht des Schützen${sel ? ` · ${p.zone === '7M' ? '7-Meter' : 'Feldwürfe'} von ${playerLabel(sel)}` : ''}</span>
+        </div>
+        ${goalView(goalShots, { pendingCell: p.cell, clickable: true, scout: true })}
+        <button class="btn primary result-wide" data-action="scout-save" ${ready ? '' : 'disabled'}>${icon('check')} Wurf speichern</button>
+        <p class="pending-info">${scoutPendingText(p, sel)}</p>
+      </section>
+    </div>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Erfasste Würfe <span class="count">${t.shots.length}</span></h2>
+        ${t.shots.length ? `<button class="btn ghost sm" data-action="scout-undo">${icon('undo')} Letzten Wurf löschen</button>` : ''}
+      </div>
+      ${scoutLog(t)}
+    </section>`;
+}
+
+function scoutPendingText(p, sel) {
+  const parts = [
+    sel ? `<b>${playerLabel(sel)}</b>` : '<span class="muted">Schütze wählen</span>',
+    p.zone ? `<b>${ZONE_LABEL[p.zone]}</b>` : '<span class="muted">Wurfart wählen</span>',
+    p.cell != null ? `<b>${CELLS[p.cell]}</b>` : '<span class="muted">Torbereich wählen</span>',
+  ];
+  if (p.variant) parts.push(`<b>${p.variant}</b>`);
+  if (sel || p.zone || p.cell != null || p.x != null || p.variant) parts.push('<button class="link" data-action="clear-pending">zurücksetzen</button>');
+  return parts.join(' · ');
+}
+
+function scoutLog(t) {
+  if (!t.shots.length) return '<p class="muted center pad">Noch keine Würfe erfasst.</p>';
+  const items = [...t.shots].reverse().slice(0, 200).map((s, i) => {
+    const pl = t.players.find((x) => x.id === s.playerId);
+    return `
+      <li class="shot-item scout ${s.zone === '7M' ? 'seven' : 'neutral'}">
+        <span class="shot-no">#${t.shots.length - i}</span>
+        <span class="shot-player">${playerLabel(pl)}</span>
+        <span class="shot-zone">${ZONE_LABEL[s.zone]}</span>
+        <span class="shot-cell">${CELLS[s.cell]}</span>
+        <span class="shot-variant muted">${s.variant || ''}</span>
+        <button class="btn icon-btn ghost sm danger" data-action="scout-delete-shot" data-id="${s.id}" title="Wurf löschen">${icon('trash')}</button>
+      </li>`;
+  }).join('');
+  return `<ul class="shot-log">${items}</ul>`;
+}
+
+/* -------------------------------------------------------------- Wurfbilder */
+
+function viewScoutStats(t) {
+  if (ui.scoutTeam !== t.id) { ui.scoutTeam = t.id; ui.scoutPlayer = 'ALL'; ui.scoutZone = 'ALL'; }
+  const players = sortedPlayers(t);
+  if (ui.scoutPlayer !== 'ALL' && !players.some((p) => p.id === ui.scoutPlayer)) ui.scoutPlayer = 'ALL';
+  const sel = players.find((p) => p.id === ui.scoutPlayer);
+  const shots = sel ? t.shots.filter((s) => s.playerId === sel.id) : t.shots;
+  const sevens = shots.filter((s) => s.zone === '7M');
+  const fieldAll = shots.filter((s) => s.zone !== '7M');
+  const field = ui.scoutZone === 'ALL' ? fieldAll : fieldAll.filter((s) => s.zone === ui.scoutZone);
+
+  const playerChips = [`<button class="chip ${!sel ? 'active' : ''}" data-action="scout-player" data-id="ALL">Ganzes Team <small>${t.shots.length}</small></button>`,
+    ...players.map((p) => `<button class="chip ${sel && sel.id === p.id ? 'active' : ''}" data-action="scout-player" data-id="${p.id}">${playerLabel(p)} <small>${t.shots.filter((s) => s.playerId === p.id).length}</small></button>`)].join('');
+
+  const zoneChips = [{ id: 'ALL', label: 'Alle' }, ...SCOUT_ZONES.filter((z) => z.id !== '7M')].map((z) =>
+    `<button class="chip sm ${ui.scoutZone === z.id ? 'active' : ''}" data-action="scout-zone" data-zone="${z.id}">${z.label}</button>`).join('');
+
+  const zoneRows = SCOUT_ZONES.filter((z) => z.id !== '7M').map((z) => shareRow(z.label, fieldAll.filter((s) => s.zone === z.id).length, fieldAll.length)).join('');
+  const variantRows = [...VARIANTS, null].map((v) => {
+    const n = shots.filter((s) => (s.variant || null) === v).length;
+    return v === null && !n ? '' : shareRow(v || 'ohne Angabe', n, shots.length);
+  }).join('');
+
+  const rosterRows = players.map((p) => {
+    const ps = t.shots.filter((s) => s.playerId === p.id);
+    const pf = ps.filter((s) => s.zone !== '7M');
+    const p7 = ps.filter((s) => s.zone === '7M');
+    const zc = SCOUT_ZONES.filter((z) => z.id !== '7M').map((z) => [z.label, pf.filter((s) => s.zone === z.id).length]).sort((a, b) => b[1] - a[1]);
+    return `
+      <tr class="clickable" data-action="scout-player" data-id="${p.id}">
+        <td class="strong">${esc(p.number) || '–'}</td>
+        <td>${esc(p.name) || '–'}</td>
+        <td class="num">${pf.length}</td>
+        <td>${pf.length ? zc[0][0] : '–'}</td>
+        <td>${favCell(pf)}</td>
+        <td class="num">${p7.length}</td>
+        <td>${favCell(p7)}</td>
+      </tr>`;
+  }).join('');
+
+  return `
+    <header class="topbar">
+      <div class="brand">
+        <a class="btn icon-btn ghost" href="#/scout" title="Zur Team-Übersicht">${icon('back')}</a>
+        <div>
+          <h1>Wurfbilder · ${esc(t.name) || 'Gegner'}</h1>
+          <p class="sub">${sel ? playerLabel(sel) : 'Ganzes Team'} · ${shots.length} Würfe</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <a class="btn ghost" href="#/scout/${t.id}">${icon('edit')}<span class="hide-sm">Erfassen</span></a>
+        <button class="btn ghost" data-action="print">${icon('print')}<span class="hide-sm">Drucken</span></button>
+      </div>
+    </header>
+
+    <div class="filter-bar">
+      <span class="muted">Spieler:</span>
+      <div class="chips">${playerChips}</div>
+    </div>
+
+    <section class="kpi-row four">
+      ${kpi('Feldwürfe', fieldAll.length)}
+      ${kpi('7-Meter', sevens.length, 'seven')}
+      <div class="kpi wide-kpi"><span class="kpi-label">Lieblingsecke Feld</span><span class="kpi-value sm">${favCell(fieldAll)}</span></div>
+      <div class="kpi wide-kpi seven"><span class="kpi-label">Lieblingsecke 7-Meter</span><span class="kpi-value sm">${favCell(sevens)}</span></div>
+    </section>
+
+    <div class="tag-grid even">
+      <section class="card">
+        <div class="card-head">
+          <h2>Wurfbild Feldwürfe</h2>
+          <span class="hint">${field.length} Würfe · Sicht des Schützen</span>
+        </div>
+        <div class="chips" style="margin-bottom:14px">${zoneChips}</div>
+        ${goalView(field, { dist: true })}
+      </section>
+      <section class="card">
+        <div class="card-head">
+          <h2>Wurfbild 7-Meter</h2>
+          <span class="hint">${sevens.length} Würfe · Sicht des Schützen</span>
+        </div>
+        ${goalView(sevens, { dist: true, seven: true })}
+      </section>
+    </div>
+
+    <div class="tag-grid even">
+      <section class="card">
+        <div class="card-head"><h2>Wurfpositionen</h2><span class="hint">Feldwürfe${ui.scoutZone !== 'ALL' ? ` · ${ZONE_LABEL[ui.scoutZone]}` : ''}</span></div>
+        ${courtSVG(field, null, false)}
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>Wurfart</h2><span class="hint">Feldwürfe</span></div>
+        <table class="stat-table">
+          <thead><tr><th>Wurfart</th><th class="num">Würfe</th><th class="bar-col">Anteil</th></tr></thead>
+          <tbody>${zoneRows}</tbody>
+        </table>
+        <div class="card-head" style="margin-top:1.25rem"><h2>Wurfvariante</h2><span class="hint">alle Würfe</span></div>
+        <table class="stat-table">
+          <thead><tr><th>Variante</th><th class="num">Würfe</th><th class="bar-col">Anteil</th></tr></thead>
+          <tbody>${variantRows}</tbody>
+        </table>
+      </section>
+    </div>
+
+    <section class="card">
+      <div class="card-head"><h2>Kader-Übersicht</h2><span class="hint">Zeile antippen = Wurfbild des Spielers</span></div>
+      ${players.length ? `
+      <div class="table-wrap">
+        <table class="stat-table roster-table">
+          <thead><tr><th>Nr.</th><th>Name</th><th class="num">Feldwürfe</th><th>Hauptposition</th><th>Lieblingsecke Feld</th><th class="num">7-Meter</th><th>Lieblingsecke 7m</th></tr></thead>
+          <tbody>${rosterRows}</tbody>
+        </table>
+      </div>` : '<p class="muted">Noch keine Spieler angelegt.</p>'}
+    </section>`;
+}
+
+function shareRow(label, n, total) {
+  const share = total ? n / total : 0;
+  return `
+    <tr>
+      <td>${label}</td>
+      <td class="num">${n}</td>
+      <td class="bar-col">
+        <div class="bar-wrap">
+          <div class="bar"><div class="bar-fill" style="width:${Math.round(share * 100)}%;background:var(--grad)"></div></div>
+          <span class="bar-val">${total ? Math.round(share * 100) + '%' : '–'}</span>
+        </div>
+      </td>
+    </tr>`;
+}
+
+/* ------------------------------------------------------------------ Modals */
+
+function teamModal() {
+  openModal(`
+    <h2>Neues Gegner-Team</h2>
+    <label class="field">
+      <span>Teamname</span>
+      <input name="name" type="text" required placeholder="z. B. HSG Beispielstadt" autocomplete="off" />
+    </label>
+    <div class="modal-actions">
+      <button class="btn ghost" value="cancel" formnovalidate>Abbrechen</button>
+      <button class="btn primary" value="ok">${icon('plus')} Team anlegen</button>
+    </div>`, (fd) => {
+    const t = { id: uid(), name: String(fd.get('name') || '').trim(), players: [], shots: [], createdAt: Date.now() };
+    data.scouting.push(t);
+    save();
+    go(`#/scout/${t.id}`);
+  });
+}
+
+function playerModal(t, pl) {
+  openModal(`
+    <h2>${pl ? 'Spieler bearbeiten' : 'Spieler hinzufügen'}</h2>
+    <div class="field-row narrow-first">
+      <label class="field">
+        <span>Nummer</span>
+        <input name="number" type="text" inputmode="numeric" maxlength="3" value="${pl ? esc(pl.number) : ''}" placeholder="7" />
+      </label>
+      <label class="field">
+        <span>Name</span>
+        <input name="name" type="text" value="${pl ? esc(pl.name) : ''}" placeholder="z. B. Müller" autocomplete="off" />
+      </label>
+    </div>
+    ${pl ? '' : '<label class="check"><input type="checkbox" name="more" checked /> Danach weiteren Spieler anlegen</label>'}
+    <div class="modal-actions">
+      ${pl ? `<button class="btn danger-solid" value="delete" formnovalidate style="margin-right:auto">${icon('trash')} Löschen</button>` : ''}
+      <button class="btn ghost" value="cancel" formnovalidate>Abbrechen</button>
+      <button class="btn primary" value="ok">${pl ? 'Speichern' : `${icon('plus')} Hinzufügen`}</button>
+    </div>`, (fd, action) => {
+    if (action === 'delete') {
+      const n = t.shots.filter((s) => s.playerId === pl.id).length;
+      setTimeout(() => confirmModal('Spieler löschen?', `${playerLabel(pl)} und ${n} erfasste Würfe werden gelöscht.`, 'Löschen', () => {
+        t.players = t.players.filter((x) => x.id !== pl.id);
+        t.shots = t.shots.filter((s) => s.playerId !== pl.id);
+        if (ui.pending.player === pl.id) ui.pending.player = null;
+        save();
+        render();
+      }), 0);
+      return;
+    }
+    const number = String(fd.get('number') || '').trim();
+    const name = String(fd.get('name') || '').trim();
+    if (!number && !name) { toast('Bitte Nummer oder Name angeben', 'error'); return false; }
+    if (t.players.some((x) => x !== pl && number && x.number === number)) { toast(`Nummer ${number} ist schon vergeben`, 'error'); return false; }
+    if (pl) {
+      pl.number = number;
+      pl.name = name;
+    } else {
+      t.players.push({ id: uid(), number, name });
+    }
+    save();
+    render();
+    if (!pl && fd.get('more')) setTimeout(() => playerModal(t, null), 0);
+  });
+}
+
+/* ----------------------------------------------------------------- Aktionen */
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-action]');
+  if (!el) return;
+  const t = currentTeam();
+  switch (el.dataset.action) {
+    case 'new-team':
+      teamModal();
+      break;
+    case 'delete-team': {
+      const team = getTeam(el.dataset.id);
+      if (!team) return;
+      confirmModal('Team löschen?', `<b>${esc(team.name) || 'Unbenannt'}</b> mit ${team.players.length} Spielern und ${team.shots.length} Würfen wird endgültig gelöscht.`, 'Löschen', () => {
+        data.scouting = data.scouting.filter((x) => x.id !== team.id);
+        save();
+        render();
+        toast('Team gelöscht');
+      });
+      break;
+    }
+    case 'add-player':
+      if (t) playerModal(t, null);
+      break;
+    case 'edit-player':
+      if (t) playerModal(t, t.players.find((x) => x.id === el.dataset.id));
+      break;
+    case 'toggle-roster-edit':
+      ui.rosterEdit = !ui.rosterEdit;
+      render();
+      break;
+    case 'pick-player':
+      ui.pending.player = ui.pending.player === el.dataset.id ? null : el.dataset.id;
+      render();
+      break;
+    case 'set-variant':
+      ui.pending.variant = ui.pending.variant === el.dataset.variant ? null : el.dataset.variant;
+      render();
+      break;
+    case 'scout-save': {
+      if (!t) return;
+      const p = ui.pending;
+      if (!p.player || !p.zone || p.cell == null) { toast('Bitte Schütze, Wurfart und Torbereich wählen', 'error'); return; }
+      t.shots.push({ id: uid(), playerId: p.player, x: p.x, y: p.y, zone: p.zone, cell: p.cell, variant: p.variant || null, ts: Date.now() });
+      save();
+      ui.pending = emptyPending();
+      render();
+      toast('Wurf gespeichert', 'save');
+      if (navigator.vibrate) navigator.vibrate(30);
+      break;
+    }
+    case 'scout-undo':
+      if (!t || !t.shots.length) return;
+      t.shots.pop();
+      save();
+      render();
+      toast('Letzter Wurf gelöscht');
+      break;
+    case 'scout-delete-shot':
+      if (!t) return;
+      t.shots = t.shots.filter((s) => s.id !== el.dataset.id);
+      save();
+      render();
+      break;
+    case 'scout-player':
+      ui.scoutPlayer = el.dataset.id;
+      render();
+      if (el.tagName === 'TR') window.scrollTo({ top: 0, behavior: 'smooth' });
+      break;
+    case 'scout-zone':
+      ui.scoutZone = el.dataset.zone;
+      render();
+      break;
+  }
+});
+
+document.addEventListener('input', (e) => {
+  const el = e.target.closest('[data-tfield]');
+  if (!el) return;
+  const t = currentTeam();
+  if (!t) return;
+  t[el.dataset.tfield] = el.value;
+  save();
+  const h = $('#team-title');
+  if (h) h.textContent = el.value || 'Gegner';
+});
+
 /* ------------------------------------------------------------------ Timer */
 
 function startTicker(g) {
@@ -802,7 +1329,7 @@ function openModal(html, onSubmit) {
     const submitter = e.submitter;
     if (submitter && submitter.value === 'cancel') return;
     e.preventDefault();
-    const ok = onSubmit(new FormData(form));
+    const ok = onSubmit(new FormData(form), submitter && submitter.value);
     if (ok !== false) dlg.close();
   };
   dlg.showModal();
@@ -935,7 +1462,7 @@ document.addEventListener('click', (e) => {
       break;
 
     case 'court': {
-      if (!g) return;
+      if (!g && !currentTeam()) return;
       const svg = el;
       const pt = svg.createSVGPoint();
       pt.x = e.clientX; pt.y = e.clientY;
@@ -1123,6 +1650,12 @@ $('#import-file').addEventListener('change', async (e) => {
     const existing = new Set(data.games.map((g) => g.id));
     const incoming = parsed.games.filter((g) => g && g.id && Array.isArray(g.shots));
     let added = 0;
+    const teamIds = new Set(data.scouting.map((t) => t.id));
+    for (const t of (Array.isArray(parsed.scouting) ? parsed.scouting : [])) {
+      if (!t || !t.id || teamIds.has(t.id) || !Array.isArray(t.players) || !Array.isArray(t.shots)) continue;
+      data.scouting.push(t);
+      added++;
+    }
     for (const g of incoming) {
       if (existing.has(g.id)) continue;
       data.games.push(migrateGame(g));
@@ -1130,7 +1663,7 @@ $('#import-file').addEventListener('change', async (e) => {
     }
     save();
     render();
-    toast(`${added} Spiel${added === 1 ? '' : 'e'} importiert`);
+    toast(`${added} Einträge importiert`);
   } catch {
     toast('Datei konnte nicht gelesen werden', 'error');
   }

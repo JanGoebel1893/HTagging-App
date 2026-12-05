@@ -12,6 +12,7 @@ Web-App zum Erfassen und Auswerten von Würfen auf den Torhüter.
 - **Wurfprotokoll** mit Löschen, Rückgängig und Ergebnis-Umkehr
 - **Statistik** pro Spiel und gesamt: Fangquote, Quote pro Wurfposition, Quote pro Quadrat (Heatmap + Tabelle), Halbzeiten, Wurfart × Torhöhe, Wurfkarte, Filter nach Wurfart, Druckansicht
 - **Spielübersicht** als Tabelle mit allen Spielen und Quoten je Wurfposition
+- **Gegner-Scouting** (eigener Tab): Gegner-Teams mit Kader anlegen, Würfe per Spieler-Knopf, Wurfposition, Wurfart (Rückraum, Außen, Kreis, Gegenstoß, 7-Meter), optionaler Wurfvariante und Torbereich erfassen – ohne Ergebnis. Daraus entstehen **Wurfbilder** pro Spieler oder Team, getrennt für Feldwürfe und **7-Meter**, plus Wurfkarte, Verteilung nach Wurfart/Variante und Kader-Übersicht mit Lieblingsecken
 - Export als **CSV** (Excel) und **JSON-Backup**/Import
 - Funktioniert offline (Service Worker) und kann auf Tablet/Handy zum Home-Bildschirm hinzugefügt werden
 

@@ -1,6 +1,6 @@
 // Network-first Service Worker: immer die neueste Version laden,
 // offline (z. B. in der Halle ohne Netz) aus dem Cache bedienen.
-const CACHE = 'keeper-tagging-v1';
+const CACHE = 'keeper-tagging-v2';
 const ASSETS = ['./', './index.html', './style.css', './app.js', './icon.svg', './manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
